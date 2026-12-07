@@ -195,7 +195,7 @@
                         <button class="btn btn-primary quick-submit" type="button" id="quickPayPalRetry" hidden>Reintentar con PayPal</button>
                         <a class="btn btn-outline" href="/Client/Orders">Ir a Mis pedidos</a>
                     </div>
-                    <button class="btn btn-primary quick-submit" type="submit" id="quickOrderSubmitBtn">
+                    <button class="btn btn-primary quick-submit" type="submit" id="quickOrderSubmitBtn" disabled>
                         <i class="fas fa-credit-card"></i>
                         Registrar y continuar
                     </button>
@@ -528,26 +528,12 @@
         }).join('');
         }
 
-        function fillPaymentMethods() {
-        // El pedido web solo expone métodos que realmente tienen flujo de cobro o validación.
-        // No heredamos nombres antiguos de la configuración del POS (por ejemplo "Smoke Pay").
-        const methods = [
-        ['PayPal', 'PayPal'],
-        ['SINPE', 'SINPE Móvil'],
-        ['Efectivo', 'Efectivo al retirar']
-        ];
-        document.getElementById('quickPaymentMethod').innerHTML = methods
-        .map(([value, label]) => `<option value="${value}">${label}</option>`)
-        .join('');
-        }
-
         async function loadProducts() {
         await BakeSmartStore.refreshClient();
         products = BakeSmartStore.inventory.list().map(normalizeProduct);
         document.getElementById('clientAvailableProducts').textContent =
         products.filter(product => product.active && isSellableProduct(product)).length;
 
-        fillPaymentMethods();
         renderProducts();
 
         const first = availableProducts()[0];
@@ -1157,6 +1143,7 @@
         toggleQuickDelivery();
         renderSummary();
         updateSummary();
+        submitBtn.disabled = false;
         }
 
         app.page.ready(() => initializePage());
