@@ -65,7 +65,7 @@
             if (response.status === 403 && method !== "GET" && document.body?.dataset?.testAccount === "true") {
                 window.BakeSmartQa?.showAction?.(message);
             }
-            throw new Error(message);
+            throw Object.assign(new Error(message), { status: response.status });
         }
 
         if (response.status === 204) return null;
@@ -293,8 +293,8 @@
             window.dispatchEvent(new CustomEvent("bakesmart:data-ready", { detail: { key: "posSessions" } }));
         },
 
-        async createOrder(input) {
-            return request("/api/orders", { method: "POST", body: JSON.stringify(input) });
+        async createOrder(input, signal) {
+            return request("/api/orders", { method: "POST", body: JSON.stringify(input), signal });
         },
 
         async loadDefaultAddress() {
