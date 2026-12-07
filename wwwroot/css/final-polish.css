@@ -501,11 +501,6 @@ body[data-page="/pos"] .pos-admin-block--credit .pos-payment-config-form .btn {
 }
 
 #chat-toggle-btn {
-    width: auto !important;
-    min-width: 72px !important;
-    height: 62px !important;
-    gap: .45rem !important;
-    padding: .35rem .72rem .35rem .38rem !important;
     border: 1px solid rgba(255, 255, 255, .7) !important;
     border-radius: 999px !important;
     background: linear-gradient(135deg, #ff8fb3, #8b5cf6) !important;
@@ -513,9 +508,6 @@ body[data-page="/pos"] .pos-admin-block--credit .pos-payment-config-form .btn {
 }
 
 #chat-toggle-btn img {
-    width: 48px !important;
-    height: 48px !important;
-    object-fit: cover !important;
     border: 2px solid rgba(255, 255, 255, .75) !important;
     border-radius: 50% !important;
     background: #fff !important;
@@ -702,19 +694,6 @@ body[data-page="/pos"] .pos-header::before {
 }
 
 /* Compact bot launcher: icon only, separated from the mobile navigation. */
-#chat-toggle-btn {
-    width: 56px !important;
-    min-width: 56px !important;
-    height: 56px !important;
-    padding: 4px !important;
-    border-radius: 50% !important;
-}
-
-#chat-toggle-btn img {
-    width: 46px !important;
-    height: 46px !important;
-}
-
 .dropdown-toggle {
     appearance: none;
     border: 0;

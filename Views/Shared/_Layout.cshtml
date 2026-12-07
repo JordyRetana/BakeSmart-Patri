@@ -82,7 +82,7 @@
     <link rel="stylesheet" href="~/css/global/workspace-layout.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/global/smart-tables.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/global/icon-fallbacks.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/css/final-polish.css?v=20260810-popular-text-v4" />
+    <link rel="stylesheet" href="~/css/final-polish.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/pages/ui-fixes.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/global/quality-pass.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/global/modern-experience.css" asp-append-version="true" />
@@ -680,10 +680,11 @@
         bottom: 20px;
         right: 20px;
         z-index: 999999;
-        width: 80px !important;
-        min-width: 80px !important;
-        height: 80px !important;
-        padding: 5px !important;
+        box-sizing: border-box;
+        width: 56px;
+        min-width: 56px;
+        height: 56px;
+        padding: 4px;
         border-radius: 50%;
         background: linear-gradient(135deg, var(--primary, #d6336c), var(--secondary, #9c36b5));
         border: none;
@@ -698,18 +699,12 @@
         }
 
         #chat-toggle-btn img {
-        width: 70px !important;
-        height: 70px !important;
-        object-fit: cover;
-        border-radius: 50%;
-        }
-
-        body[data-page^="/pos"] #chat-toggle-btn img,
-        body[data-page="/catalog"] #chat-toggle-btn img {
-        width: 48px !important;
-        height: 48px !important;
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
         flex: none;
-        object-fit: cover;
+        object-fit: contain;
+        border-radius: 50%;
         }
 
         #chat-toggle-btn:hover {
