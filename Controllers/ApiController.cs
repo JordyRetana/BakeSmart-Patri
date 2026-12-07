@@ -39,6 +39,9 @@ public class ApiController : Controller
         User?.FindFirst(ClaimTypes.Email)?.Value ??
         User?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? null;
 
+    private bool IsPayPalDemoCustomer => User.IsInRole("Cliente")
+        && string.Equals(CurrentUserEmail, "cliente@demo.com", StringComparison.OrdinalIgnoreCase);
+
     private void QueueExternalNotification(Func<Task> operation, string description)
     {
         _ = Task.Run(async () =>
@@ -307,7 +310,7 @@ public class ApiController : Controller
     [Authorize(Policy = "AnyUser")]
     public async Task<IActionResult> CatalogInventory()
     {
-        var products = await _sqlStore.CatalogProductsAsync();
+        var products = await _sqlStore.CatalogProductsAsync(includePayPalTestProduct: IsPayPalDemoCustomer);
         return Json(products.Where(product => product.IsActive).Select(product => new
         {
             id = product.Id,
@@ -895,7 +898,9 @@ public class ApiController : Controller
 
         try
         {
-            var orderId = await _sqlStore.CreateOrderAsync(request, CurrentUserEmail);
+            var allowPayPalTestProduct = IsPayPalDemoCustomer && deliveryMethod == "retiro"
+                && string.Equals(request.PaymentMethod?.Trim(), "PayPal", StringComparison.OrdinalIgnoreCase);
+            var orderId = await _sqlStore.CreateOrderAsync(request, CurrentUserEmail, allowPayPalTestProduct);
             var isTest = await _sqlStore.IsTestAccountAsync(CurrentUserEmail ?? string.Empty);
             if (isTest)
             {

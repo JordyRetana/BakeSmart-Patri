@@ -17,7 +17,7 @@
     var categoryCards = Model.Categories
         .GroupBy(category => category.Name.Trim().TrimEnd('s', 'S'), StringComparer.OrdinalIgnoreCase)
         .Select(group => group.OrderByDescending(category => products.Count(product => product.Category == category.Name)).First())
-        .Take(5)
+        .Take(4)
         .Select(category => new
         {
             Category = category,
@@ -118,6 +118,17 @@
                             </span>
                             <strong>@item.Category.Name</strong>
                             <small>Ver más</small>
+                        </a>
+                    }
+                    @if (categoryCards.Count == 3)
+                    {
+                        <a class="storefront-category-card" href="/Catalog">
+                            <span class="storefront-category-image">
+                                <img src="/img/products/cake-red-velvet.jpg" alt=""
+                                     width="180" height="180" loading="lazy" decoding="async" />
+                            </span>
+                            <strong>Todo el catálogo</strong>
+                            <small>Ver productos</small>
                         </a>
                     }
                 </div>

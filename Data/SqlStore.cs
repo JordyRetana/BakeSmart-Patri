@@ -710,7 +710,9 @@ public sealed partial class SqlStore
         });
     }
 
-    public async Task<IReadOnlyList<CatalogProductViewModel>> CatalogProductsAsync()
+    public const string PayPalMinimumTestProductCode = "PAY-TEST-MIN";
+
+    public async Task<IReadOnlyList<CatalogProductViewModel>> CatalogProductsAsync(bool includePayPalTestProduct = false)
     {
         var sql = UseMySql
             ? """
@@ -744,9 +746,10 @@ public sealed partial class SqlStore
             ) img ON img.ProductId = p.ProductId
             WHERE p.IsActive = 1
               AND pt.Name IN ('Producto terminado', 'Producto vendible')
-              AND UPPER(p.Code) NOT LIKE 'PAY-TEST-%'
-              AND UPPER(p.Code) NOT LIKE 'PT-QA%'
-              AND LOWER(COALESCE(parent.Name, pc.Name)) <> 'pruebas'
+              AND ((UPPER(p.Code) NOT LIKE 'PAY-TEST-%'
+                    AND UPPER(p.Code) NOT LIKE 'PT-QA%'
+                    AND LOWER(COALESCE(parent.Name, pc.Name)) <> 'pruebas')
+                   OR (@IncludePayPalTestProduct = 1 AND p.Code = @PayPalTestCode))
             GROUP BY p.ProductId, p.Code, p.Name, p.Description, parent.Name, pc.Name,
                      p.UnitPrice, um.Code, img.ImageUrl, img.AltText, p.IsActive
             ORDER BY COALESCE(parent.Name, pc.Name), p.Name;
@@ -779,15 +782,18 @@ public sealed partial class SqlStore
             ) img
             WHERE p.IsActive = 1
               AND pt.Name IN (N'Producto terminado', N'Producto vendible')
-              AND UPPER(p.Code) NOT LIKE N'PAY-TEST-%'
-              AND UPPER(p.Code) NOT LIKE N'PT-QA%'
-              AND LOWER(COALESCE(parent.Name, pc.Name)) <> N'pruebas'
+              AND ((UPPER(p.Code) NOT LIKE N'PAY-TEST-%'
+                    AND UPPER(p.Code) NOT LIKE N'PT-QA%'
+                    AND LOWER(COALESCE(parent.Name, pc.Name)) <> N'pruebas')
+                   OR (@IncludePayPalTestProduct = 1 AND p.Code = @PayPalTestCode))
             GROUP BY p.ProductId, p.Code, p.Name, p.Description, parent.Name, pc.Name,
                      p.UnitPrice, um.Code, img.ImageUrl, img.AltText, p.IsActive
             ORDER BY COALESCE(parent.Name, pc.Name), p.Name;
             """;
 
-        return await QueryAsync(sql, MapCatalogProduct);
+        return await QueryAsync(sql, MapCatalogProduct,
+            new SqlParameter("@IncludePayPalTestProduct", includePayPalTestProduct),
+            new SqlParameter("@PayPalTestCode", PayPalMinimumTestProductCode));
     }
 
     public async Task<CatalogProductDetailsViewModel?> CatalogProductDetailsAsync(int productId)
@@ -5380,7 +5386,7 @@ public sealed partial class SqlStore
             out coordinate);
     }
 
-    public async Task<int> CreateOrderAsync(CreateOrderInput input, string? userEmail = null)
+    public async Task<int> CreateOrderAsync(CreateOrderInput input, string? userEmail = null, bool allowPayPalTestProduct = false)
     {
         if (input.Quantity <= 0 || input.ProductId <= 0)
             throw new InvalidOperationException("Seleccione un producto y una cantidad válida.");
@@ -5392,7 +5398,7 @@ public sealed partial class SqlStore
             throw new InvalidOperationException("La dirección no puede superar 160 caracteres. Use la referencia para los detalles adicionales.");
 
         if (UseMySql)
-            return await CreateOrderMySqlAsync(input, userEmail);
+            return await CreateOrderMySqlAsync(input, userEmail, allowPayPalTestProduct);
 
         const string sql = """
             SET XACT_ABORT ON;
@@ -5449,6 +5455,7 @@ public sealed partial class SqlStore
                 INNER JOIN dbo.TiposProducto pt ON pt.ProductTypeId = p.ProductTypeId
                 WHERE p.ProductId = @ProductId AND p.IsActive = 1
                   AND pt.Name = N'Producto terminado'
+                  AND (p.Code <> @PayPalTestCode OR @AllowPayPalTestProduct = 1)
             ) THROW 50030, 'El producto seleccionado no esta disponible para pedidos.', 1;
 
             DECLARE @WebChannelId int = (SELECT OrderChannelId FROM dbo.CanalesPedido WHERE Name = N'Web');
@@ -5520,6 +5527,8 @@ public sealed partial class SqlStore
             new SqlParameter("@Phone", (object?)input.Phone?.Trim() ?? DBNull.Value),
             new SqlParameter("@ProductId", input.ProductId),
             new SqlParameter("@Today", DateTime.UtcNow.AddHours(-6).Date),
+            new SqlParameter("@PayPalTestCode", PayPalMinimumTestProductCode),
+            new SqlParameter("@AllowPayPalTestProduct", allowPayPalTestProduct),
             new SqlParameter("@Quantity", input.Quantity),
             new SqlParameter("@UnitPrice", input.UnitPrice),
             new SqlParameter("@Subtotal", input.Subtotal),
@@ -6079,7 +6088,7 @@ public sealed partial class SqlStore
         return orderId;
     }
 
-    private async Task<int> CreateOrderMySqlAsync(CreateOrderInput input, string? userEmail)
+    private async Task<int> CreateOrderMySqlAsync(CreateOrderInput input, string? userEmail, bool allowPayPalTestProduct)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync();
@@ -6124,7 +6133,7 @@ public sealed partial class SqlStore
                 destinationLabel = config.OriginName;
             }
 
-            var unitPrice = await ResolveWebOrderProductPriceMySqlAsync(connection, transaction, input.ProductId);
+            var unitPrice = await ResolveWebOrderProductPriceMySqlAsync(connection, transaction, input.ProductId, allowPayPalTestProduct);
             var subtotal = Math.Round(unitPrice * input.Quantity, 2, MidpointRounding.AwayFromZero);
             var paymentMethodId = await ResolvePaymentMethodMySqlAsync(connection, transaction, input.PaymentMethod, fallbackToCash: false);
             var channelId = await ResolveLookupIdMySqlAsync(connection, transaction, "CanalesPedido", "OrderChannelId", "Name", "Web");
@@ -6521,7 +6530,8 @@ public sealed partial class SqlStore
         return (locationId, available, reader.GetDecimal("UnitPrice"));
     }
 
-    private static async Task<decimal> ResolveWebOrderProductPriceMySqlAsync(DbConnection connection, DbTransaction transaction, int productId)
+    private static async Task<decimal> ResolveWebOrderProductPriceMySqlAsync(
+        DbConnection connection, DbTransaction transaction, int productId, bool allowPayPalTestProduct)
     {
         const string sql = """
             SELECT p.UnitPrice
@@ -6529,9 +6539,13 @@ public sealed partial class SqlStore
             INNER JOIN TiposProducto pt ON pt.ProductTypeId = p.ProductTypeId
             WHERE p.ProductId = @ProductId AND p.IsActive = 1
               AND pt.Name = 'Producto terminado'
+              AND (p.Code <> @PayPalTestCode OR @AllowPayPalTestProduct = 1)
             LIMIT 1;
             """;
-        var price = await ScalarInTransactionAsync(connection, transaction, sql, new SqlParameter("@ProductId", productId));
+        var price = await ScalarInTransactionAsync(connection, transaction, sql,
+            new SqlParameter("@ProductId", productId),
+            new SqlParameter("@PayPalTestCode", PayPalMinimumTestProductCode),
+            new SqlParameter("@AllowPayPalTestProduct", allowPayPalTestProduct));
         if (price is null || price is DBNull)
             throw new InvalidOperationException("El producto seleccionado no esta disponible para pedidos.");
         return Convert.ToDecimal(price, CultureInfo.InvariantCulture);
