@@ -24,7 +24,7 @@
                 <i class="fas fa-search" style="position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
                 <input type="text" class="input" id="searchProduct" placeholder="Buscar productos por nombre..." style="padding-left: 2.5rem;">
             </div>
-            <button class="btn btn-primary catalog-search-button" type="button" onclick="filterProducts()">
+            <button class="btn btn-primary catalog-search-button" type="button" id="searchCatalogButton" aria-label="Buscar en el catálogo">
                 <i class="fas fa-search"></i>
             </button>
             <button class="btn btn-outline catalog-categories-trigger" type="button" id="openCategoriesSidebar">
@@ -50,7 +50,7 @@
                          onerror="this.src='/img/products/producto-sin-imagen.svg';"
                          class="catalog-product-image">
                     <span class="badge badge-primary catalog-product-category">@product.Category</span>
-                    <button class="btn btn-ghost btn-sm favorite-btn catalog-favorite-button" onclick="toggleFavorite(this)" aria-label="Agregar @product.Name a favoritos">
+                    <button type="button" class="btn btn-ghost btn-sm favorite-btn catalog-favorite-button" aria-label="Agregar @product.Name a favoritos">
                         <i class="far fa-heart"></i>
                     </button>
                 </div>
@@ -89,7 +89,7 @@
                                     data-id="@product.Id"
                                     data-name="@product.Name"
                                     data-price="@product.UnitPrice.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                                    onclick="addProductButton(this)">
+                                    data-add-product aria-label="Agregar @product.Name al carrito">
                                 <i class="fas fa-shopping-cart"></i>
                             </button>
                         </div>
@@ -183,6 +183,7 @@
 </div>
 
 <script>
+(() => {
     let currentCategory = 'all';
     let cart = [];
     let shouldAutoOpenCart = false;
@@ -272,6 +273,12 @@
     }
 
     document.getElementById('searchProduct').addEventListener('input', app.utils.debounce(filterProducts, 250));
+    document.getElementById('searchCatalogButton').addEventListener('click', filterProducts);
+    document.querySelector('.catalog-products-grid')?.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (button?.hasAttribute('data-add-product')) addProductButton(button);
+        else if (button?.classList.contains('catalog-favorite-button')) toggleFavorite(button);
+    });
 
     function openCategoriesSidebar() {
         const sidebar = document.getElementById('catalogCategoriesSidebar');
@@ -403,6 +410,12 @@
 
     document.getElementById('catalogCartClose').addEventListener('click', closeCartSheet);
     document.getElementById('catalogCartBackdrop').addEventListener('click', closeCartSheet);
+    for (const listId of ['cartItems', 'cartItemsDesktop']) {
+        document.getElementById(listId)?.addEventListener('click', event => {
+            const button = event.target.closest('button[data-remove-product]');
+            if (button) removeFromCart(button.dataset.removeProduct);
+        });
+    }
     document.getElementById('catalogCartButton').addEventListener('click', () => {
         if (!cart.length) {
             app.toast.warning('Agrega productos al carrito antes de finalizar el pedido.');
@@ -433,7 +446,7 @@
                 </div>
                 <div style="display:flex;align-items:center;gap:.5rem;flex-shrink:0;">
                     <span style="font-weight:700;white-space:nowrap;">₡${(item.price * item.quantity).toLocaleString('es-CR')}</span>
-                    <button class="btn btn-ghost btn-sm" onclick="removeFromCart('${item.id}')" style="color:var(--danger);width:36px;height:36px;padding:0!important;border-radius:50%!important;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-remove-product="${item.id}" aria-label="Quitar del carrito" style="color:var(--danger);width:36px;height:36px;padding:0!important;border-radius:50%!important;">
                         <i class="fas fa-trash-can"></i>
                     </button>
                 </div>
@@ -495,7 +508,7 @@
         }
 
         if (productId) {
-            const addButton = document.querySelector(`[data-id="${productId}"][data-name][data-price]`);
+            const addButton = document.querySelector(`[data-add-product][data-id="${productId}"]`);
             if (addButton) {
                 addProductButton(addButton);
             }
@@ -503,6 +516,7 @@
             openCartSheet();
         }
     });
+})();
 </script>
 
 @section Styles {

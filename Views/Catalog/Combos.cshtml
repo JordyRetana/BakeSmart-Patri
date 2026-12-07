@@ -20,7 +20,7 @@
                         <small>Ahorra @combo.Discount.ToString("C0", culture)</small><h2>@combo.Name</h2><p>@combo.Description</p>
                         <ul>@foreach (var item in combo.Items) { <li>@item.Quantity.ToString("0.##") × @item.Name</li> }</ul>
                         <del>@combo.RegularPrice.ToString("C0", culture)</del> <strong>@combo.SpecialPrice.ToString("C0", culture)</strong>
-                        <button type="button" class="commerce-combo-add" onclick="addCatalogCombo(@combo.Id)">Agregar al carrito</button>
+                        <button type="button" class="commerce-combo-add" data-add-combo="@combo.Id">Agregar al carrito</button>
                     </div>
                 </article>
             }
@@ -57,5 +57,8 @@
             detail: { count: cart.reduce((total, row) => total + Math.max(1, Number(row?.quantity || 1)), 0) }
         }));
         window.location.href = '/Catalog/Cart';
+    }
+    for (const button of document.querySelectorAll('[data-add-combo]')) {
+        button.addEventListener('click', () => addCatalogCombo(button.dataset.addCombo));
     }
 </script>
