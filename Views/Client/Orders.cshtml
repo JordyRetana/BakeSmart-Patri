@@ -344,7 +344,8 @@
                 const response = await fetch(path, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ orderIds: [Number(selectedOrder.id)] })
+                    body: JSON.stringify({ orderIds: [Number(selectedOrder.id)] }),
+                    signal: AbortSignal.timeout(30000)
                 });
                 const result = await response.json().catch(() => ({}));
                 if (!response.ok || !result.url) throw new Error(result.message || 'No fue posible iniciar el pago seguro.');
@@ -391,7 +392,9 @@
                     closePaymentModal();
                     render();
                 } catch (error) {
-                    app.toast.error(error.message);
+                    app.toast.error(['TimeoutError', 'AbortError'].includes(error.name)
+                        ? 'PayPal tardó demasiado en responder. El pedido sigue disponible en Mis pedidos.'
+                        : error.message);
                 } finally {
                     paymentSubmit.dataset.busy = 'false';
                     paymentSubmit.disabled = false;

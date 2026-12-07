@@ -190,6 +190,11 @@
                         <div><span>IVA</span><strong id="quickTax">0</strong></div>
                         <div class="quick-summary__total"><span>Total</span><strong id="quickTotal">0</strong></div>
                     </div>
+                    <div id="quickCheckoutStatus" hidden>
+                        <p id="quickCheckoutMessage" role="status"></p>
+                        <button class="btn btn-primary quick-submit" type="button" id="quickPayPalRetry" hidden>Reintentar con PayPal</button>
+                        <a class="btn btn-outline" href="/Client/Orders">Ir a Mis pedidos</a>
+                    </div>
                     <button class="btn btn-primary quick-submit" type="submit" id="quickOrderSubmitBtn">
                         <i class="fas fa-credit-card"></i>
                         Registrar y continuar
@@ -334,6 +339,9 @@
         const productSort = document.getElementById('quickProductSort');
         const quantityInput = document.getElementById('quickQuantity');
         const submitBtn = document.getElementById('quickOrderSubmitBtn');
+        const checkoutStatus = document.getElementById('quickCheckoutStatus');
+        const checkoutMessage = document.getElementById('quickCheckoutMessage');
+        const payPalRetry = document.getElementById('quickPayPalRetry');
         const deliveryMethod = document.getElementById('quickDeliveryMethod');
         const deliveryProfileBlock = document.getElementById('quickDeliveryProfileBlock');
         const paymentModal = document.getElementById('clientPaymentModal');
@@ -360,6 +368,8 @@
         let submitAfterAddress = false;
         let cartCheckoutItems = [];
         let catalogCheckoutActive = false;
+        let registeredPayPalOrderIds = [];
+        let registrationInDoubt = false;
 
         const cartStorageKeyFor = identity => `bakesmart:catalog-cart:${(identity || 'guest').trim().toLowerCase()}`;
         const cartStorageKey = () => cartStorageKeyFor(userEmail || 'guest');
@@ -875,12 +885,33 @@
         const response = await fetch('/api/payments/paypal/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderIds })
+        body: JSON.stringify({ orderIds }),
+        signal: AbortSignal.timeout(30000)
         });
-        const result = await response.json().catch(() => ({}));
+        const result = await response.json().catch(error => {
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') throw error;
+        return {};
+        });
         if (!response.ok || !result.url) throw new Error(result.message || 'No se pudo iniciar el pago seguro con PayPal.');
         window.location.assign(result.url);
         }
+
+        async function payRegisteredOrders() {
+        if (payPalRetry.disabled) return;
+        checkoutStatus.hidden = false;
+        checkoutMessage.textContent = 'Pedido registrado. Conectando con PayPal…';
+        payPalRetry.hidden = true;
+        payPalRetry.disabled = true;
+        try {
+        await startPayPalCheckout(registeredPayPalOrderIds);
+        } catch (error) {
+        const detail = ['TimeoutError', 'AbortError'].includes(error.name) ? 'PayPal tardó demasiado en responder.' : error.message;
+        checkoutMessage.textContent = `Pedido registrado y pendiente de pago. ${detail} Puedes reintentar con PayPal o continuar desde Mis pedidos.`;
+        payPalRetry.hidden = false;
+        payPalRetry.disabled = false;
+        }
+        }
+        payPalRetry.addEventListener('click', () => { void payRegisteredOrders(); });
         deliveryMethod.addEventListener('change', toggleQuickDelivery);
         paymentMethod.addEventListener('change', syncPaymentFields);
         document.getElementById('clientMiniOrders').addEventListener('click', event => {
@@ -991,11 +1022,11 @@
 
         form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (submitBtn.disabled || registeredPayPalOrderIds.length || registrationInDoubt) return;
 
         const data = Object.fromEntries(new FormData(form).entries());
         const isPickup = data.deliveryMethod === 'retiro';
         const quantity = Math.max(1, Number(data.quantity || 1));
-        const product = selectedProduct || products.find(item => Number(item.id) === Number(data.productId));
         const orderItems = [...selectedProducts.values()].map(item => ({
         product: item.product,
         quantity: item.quantity || quantity,
@@ -1020,9 +1051,10 @@
         const originalSubmitLabel = submitBtn.innerHTML;
         try {
         submitBtn.disabled = true;
-        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Registrando y preparando pago seguro...';
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Registrando pedido…';
 
-        const createdOrders = await Promise.all(orderItems.map(async item => {
+        const registrationSignal = AbortSignal.timeout(30000);
+        const results = await Promise.allSettled(orderItems.map(async item => {
         const lineProduct = item.product;
         const lineQuantity = Math.max(1, Number(item.quantity || 1));
         const totals = calculateOrderTotals([{ product: lineProduct, quantity: lineQuantity, unitPrice: item.unitPrice || lineProduct.price }]);
@@ -1046,24 +1078,26 @@
         deliveryReference: isPickup ? null : data.address,
         customerAddressId: isPickup ? null : (data.customerAddressId ? Number(data.customerAddressId) : null),
         deliveryMethod: data.deliveryMethod
-        });
+        }, registrationSignal);
+        if (!(Number(result?.id) > 0)) throw new Error('El servidor no confirmó el número del pedido.');
         return { ...result, total: totals.total };
         }));
+        const createdOrders = results.filter(item => item.status === 'fulfilled').map(item => item.value);
+        const failures = results.filter(item => item.status === 'rejected');
+        if (failures.length) {
+        if (createdOrders.length || failures.some(({ reason }) => !reason?.status || reason.status >= 500)) {
+        registrationInDoubt = true;
+        submitBtn.hidden = true;
+        checkoutStatus.hidden = false;
+        checkoutMessage.textContent = 'No se pudo confirmar el registro completo. Revisa Mis pedidos antes de volver a enviar el carrito para evitar duplicados.';
+        return;
+        }
+        throw failures[0].reason;
+        }
 
         const result = createdOrders[0];
         const temporaryMessage = createdOrders.find(order => order.temporary)?.message;
-        await BakeSmartStore.refreshClient();
-        const storedOrders = BakeSmartStore.orders.byClient(userEmail)
-        .filter(order => createdOrders.some(created => Number(created.id) === Number(order.id)));
-        const total = storedOrders.length === createdOrders.length
-        ? storedOrders.reduce((sum, order) => sum + Number(order.total || 0), 0)
-        : createdOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
-        products = BakeSmartStore.inventory.list().map(normalizeProduct);
-        document.getElementById('clientAvailableProducts').textContent =
-        products.filter(item => item.active && isSellableProduct(item)).length;
-        renderProducts();
-        renderSummary();
-        updateSummary();
+        const orderIds = createdOrders.map(order => Number(order.id));
         if (catalogCheckoutActive) {
         clearCatalogCart();
         cartCheckoutItems = [];
@@ -1072,23 +1106,38 @@
         selectedProducts.clear();
         selectedProduct = null;
         productInput.value = '';
+        form.quantity.value = 1;
+        form.notes.value = '';
+        renderProducts();
+        updateSummary();
         const selectedPayment = String(data.paymentMethod || '').toLowerCase();
+        const refresh = BakeSmartStore.refreshClient().then(() => {
+        products = BakeSmartStore.inventory.list().map(normalizeProduct);
+        document.getElementById('clientAvailableProducts').textContent =
+        products.filter(item => item.active && isSellableProduct(item)).length;
+        renderProducts();
+        renderSummary();
+        }).catch(console.error);
         if (selectedPayment.includes('paypal')) {
-        await startPayPalCheckout(createdOrders.map(order => Number(order.id)));
+        registeredPayPalOrderIds = orderIds;
+        submitBtn.hidden = true;
+        await payRegisteredOrders();
         return;
         }
         if (shouldOpenGateway(data.paymentMethod)) {
-        openPaymentGateway(result.id, total, data.paymentMethod, 'full', createdOrders.map(order => Number(order.id)));
+        await refresh;
+        const storedOrders = BakeSmartStore.orders.byClient(userEmail).filter(order => orderIds.includes(Number(order.id)));
+        const total = (storedOrders.length === createdOrders.length ? storedOrders : createdOrders)
+        .reduce((sum, order) => sum + Number(order.total || 0), 0);
+        openPaymentGateway(result.id, total, data.paymentMethod, 'full', orderIds);
         } else {
         app.toast.warning(temporaryMessage || (createdOrders.length > 1 ? 'Pedidos registrados desde el carrito. Puedes pagar cada abono desde Mis pedidos.' : 'Pedido registrado. Para iniciar producción se requiere un abono anticipado o pago en tienda.'), { duration: temporaryMessage ? 12000 : undefined });
         }
-        form.quantity.value = 1;
-        form.notes.value = '';
         } catch (error) {
         app.toast.error(error.message);
         } finally {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = originalSubmitLabel || '<i class="fas fa-receipt"></i> Registrar pedido';
+        submitBtn.disabled = registrationInDoubt || registeredPayPalOrderIds.length > 0;
+        submitBtn.innerHTML = submitBtn.disabled ? 'Continuar desde el estado del pedido' : originalSubmitLabel;
         }
         });
 
