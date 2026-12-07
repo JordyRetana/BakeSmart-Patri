@@ -974,11 +974,6 @@ body[data-page^="/pos"] #chat-toggle-btn {
     right: auto !important;
     left: 1.15rem !important;
     bottom: 1rem !important;
-    width: 58px !important;
-    min-width: 58px !important;
-    height: 58px !important;
-    padding: .25rem !important;
-    border-radius: 50% !important;
 }
 
 body[data-page^="/pos"] #chat-toggle-btn span {
