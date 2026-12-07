@@ -5,6 +5,8 @@ public static class BusinessClock
 {
     private static readonly TimeZoneInfo CostaRica = ResolveCostaRicaTimeZone();
     public static DateTime Now => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, CostaRica);
+    public static DateTime ToUtc(DateTime localTime) =>
+        TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified), CostaRica);
 
     private static TimeZoneInfo ResolveCostaRicaTimeZone()
     {

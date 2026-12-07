@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 using BakeSmartPatri.Models;
+using BakeSmartPatri.Services;
 
 namespace BakeSmartPatri.Data;
 
@@ -137,7 +138,7 @@ public sealed partial class SqlStore
         return Convert.ToInt64(value ?? 0, CultureInfo.InvariantCulture);
     }
 
-    public async Task<IReadOnlyList<object>> OrdersAsync(string? customerEmail = null)
+    public async Task<IReadOnlyList<object>> OrdersAsync(string? customerEmail = null, DateTime? createdFromUtc = null, DateTime? createdBeforeUtc = null)
     {
         await EnsureTemporaryQaSchemaAsync();
         static int StepForStatus(string? status)
@@ -191,6 +192,8 @@ public sealed partial class SqlStore
             INNER JOIN dbo.DetallePedido oi ON oi.OrderId = o.OrderId
             INNER JOIN dbo.Productos p ON p.ProductId = oi.ProductId
             WHERE (@CustomerEmail IS NULL OR c.Email = @CustomerEmail)
+              AND (@CreatedFromUtc IS NULL OR o.CreatedAt >= @CreatedFromUtc)
+              AND (@CreatedBeforeUtc IS NULL OR o.CreatedAt < @CreatedBeforeUtc)
             GROUP BY o.OrderId, c.FullName, c.Email, c.Phone, os.Name, o.DeliveryDate, o.Total, oc.Name, ps.Name, pm.Name, o.Notes,
                      ca.AddressLine, o.DestinationLabel, o.RouteMode, o.DestinationLatitude, o.DestinationLongitude, o.DestinationCountry,
                      o.CurrentLatitude, o.CurrentLongitude, o.TrackingStep, o.CreatedAt
@@ -243,7 +246,9 @@ public sealed partial class SqlStore
                 steps = new[] { "Pendiente pago", "Confirmado", "En produccion", "Listo", "En camino", "Entregado" }
             }
             };
-        }, new SqlParameter("@CustomerEmail", string.IsNullOrWhiteSpace(customerEmail) ? DBNull.Value : customerEmail.Trim().ToLowerInvariant()));
+        }, new SqlParameter("@CustomerEmail", string.IsNullOrWhiteSpace(customerEmail) ? DBNull.Value : customerEmail.Trim().ToLowerInvariant()),
+            new SqlParameter("@CreatedFromUtc", (object?)createdFromUtc ?? DBNull.Value),
+            new SqlParameter("@CreatedBeforeUtc", (object?)createdBeforeUtc ?? DBNull.Value));
     }
 
     public async Task<IReadOnlyList<object>> InventoryAsync()
@@ -975,7 +980,7 @@ public sealed partial class SqlStore
         });
     }
 
-    public async Task<IReadOnlyList<object>> PromotionsAsync()
+    public async Task<IReadOnlyList<object>> PromotionsAsync(DateTime? start = null, DateTime? end = null)
     {
         await EnsureCommerceSchemaAsync();
         var sql = UseMySql
@@ -984,6 +989,8 @@ public sealed partial class SqlStore
                      COALESCE((SELECT GROUP_CONCAT(pp.ProductId ORDER BY pp.ProductId) FROM ProductosPromocion pp WHERE pp.PromotionId = p.PromotionId), '') AS ProductIds,
                      COALESCE((SELECT GROUP_CONCAT(pc.CustomerId ORDER BY pc.CustomerId) FROM PromocionesClientes pc WHERE pc.PromotionId = p.PromotionId), '') AS CustomerIds
               FROM Promociones p
+              WHERE (@Start IS NULL OR CAST(p.EndDate AS date) >= @Start)
+                AND (@End IS NULL OR CAST(p.StartDate AS date) <= @End)
               ORDER BY p.IsActive DESC, p.EndDate DESC, p.Name;
               """
             : """
@@ -991,6 +998,8 @@ public sealed partial class SqlStore
                      COALESCE((SELECT STRING_AGG(CONVERT(varchar(20), pp.ProductId), ',') FROM dbo.ProductosPromocion pp WHERE pp.PromotionId = p.PromotionId), '') AS ProductIds,
                      COALESCE((SELECT STRING_AGG(CONVERT(varchar(20), pc.CustomerId), ',') FROM dbo.PromocionesClientes pc WHERE pc.PromotionId = p.PromotionId), '') AS CustomerIds
               FROM dbo.Promociones p
+              WHERE (@Start IS NULL OR CAST(p.EndDate AS date) >= @Start)
+                AND (@End IS NULL OR CAST(p.StartDate AS date) <= @End)
               ORDER BY p.IsActive DESC, p.EndDate DESC, p.Name;
               """;
 
@@ -1004,7 +1013,7 @@ public sealed partial class SqlStore
             active = reader.GetBoolean("IsActive"),
             productIds = ParseIdList(reader.GetString("ProductIds")),
             customerIds = ParseIdList(reader.GetString("CustomerIds"))
-        });
+        }, DateParameters(start, end));
     }
 
     private static int[] ParseIdList(string? value) => string.IsNullOrWhiteSpace(value)
@@ -4261,8 +4270,9 @@ public sealed partial class SqlStore
 
     private async Task<object> PromotionsReportAsync(DateTime? start, DateTime? end)
     {
-        var rows = await PromotionsAsync();
-        return new { rows, activePromotions = rows.Count() };
+        var rows = await PromotionsAsync(start, end);
+        var activePromotions = rows.Count(row => row.GetType().GetProperty("active")?.GetValue(row) is true);
+        return new { rows, activePromotions };
     }
 
     private async Task<object> CashClosuresReportAsync(DateTime? start, DateTime? end)
@@ -4294,7 +4304,11 @@ public sealed partial class SqlStore
 
     private async Task<object> OrdersReportAsync(DateTime? start, DateTime? end)
     {
-        var orders = await OrdersAsync();
+        var fromUtc = start.HasValue ? BusinessClock.ToUtc(start.Value.Date) : (DateTime?)null;
+        var beforeUtc = end.HasValue && end.Value.Date < DateTime.MaxValue.Date
+            ? BusinessClock.ToUtc(end.Value.Date.AddDays(1))
+            : (DateTime?)null;
+        var orders = await OrdersAsync(createdFromUtc: fromUtc, createdBeforeUtc: beforeUtc);
         return new { rows = orders, totalOrders = orders.Count };
     }
 

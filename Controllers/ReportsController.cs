@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BakeSmartPatri.Controllers
 {
-    [Authorize(Policy = "StaffOrAdmin")]
+    [Authorize(Roles = "Admin,Supervisor")]
     public class ReportsController : Controller
     {
         public IActionResult Index() => View();

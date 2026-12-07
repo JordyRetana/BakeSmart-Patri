@@ -16,9 +16,9 @@ public sealed class ReportExportService
 
     public ReportExportService(IWebHostEnvironment environment) => _environment = environment;
 
-    public byte[] CreateExcel(string type, object report, DateTime? start, DateTime? end)
+    public byte[] CreateExcel(string type, object report, DateTime? start, DateTime? end, string activity = "all")
     {
-        var model = Parse(type, report, start, end);
+        var model = Parse(type, report, start, end, activity);
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Reporte");
         sheet.ShowGridLines = false;
@@ -75,6 +75,10 @@ public sealed class ReportExportService
             var tableRange = sheet.Range(headerRow, firstColumn, headerRow + model.Rows.Count, lastColumn);
             tableRange.SetAutoFilter();
         }
+        else
+        {
+            sheet.Cell(headerRow + 1, firstColumn).Value = "No existen datos para este reporte.";
+        }
 
         sheet.SheetView.FreezeRows(headerRow);
         sheet.Columns().AdjustToContents(1, Math.Max(headerRow + model.Rows.Count, headerRow));
@@ -93,9 +97,9 @@ public sealed class ReportExportService
         return stream.ToArray();
     }
 
-    public byte[] CreatePdf(string type, object report, DateTime? start, DateTime? end)
+    public byte[] CreatePdf(string type, object report, DateTime? start, DateTime? end, string activity = "all")
     {
-        var model = Parse(type, report, start, end);
+        var model = Parse(type, report, start, end, activity);
         var logoPath = Path.Combine(_environment.WebRootPath, "img", "logo.png");
         var logo = File.Exists(logoPath) ? File.ReadAllBytes(logoPath) : null;
 
@@ -125,6 +129,11 @@ public sealed class ReportExportService
             page.Content().PaddingTop(12).Column(content =>
             {
                 content.Item().Background("#F6F0FB").Border(1).BorderColor("#E7DDF0").Padding(8).Text(model.Summary).Bold().FontColor(Purple);
+                if (model.Headers.Count == 0)
+                {
+                    content.Item().PaddingTop(10).Text("No existen datos para este reporte.");
+                    return;
+                }
                 content.Item().PaddingTop(10).Table(table =>
                 {
                     table.ColumnsDefinition(columns =>
@@ -157,12 +166,12 @@ public sealed class ReportExportService
         })).GeneratePdf();
     }
 
-    private static ExportModel Parse(string type, object report, DateTime? start, DateTime? end)
+    private static ExportModel Parse(string type, object report, DateTime? start, DateTime? end, string activity)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(report));
         var root = document.RootElement;
         var rows = root.TryGetProperty("rows", out var rowsElement)
-            ? rowsElement.EnumerateArray().Select(row => row.Clone()).ToList()
+            ? rowsElement.EnumerateArray().Where(row => MatchesActivity(row, activity)).Select(row => row.Clone()).ToList()
             : [];
         var headers = rows.Count == 0
             ? []
@@ -174,7 +183,28 @@ public sealed class ReportExportService
         var summary = string.Join("  ·  ", root.EnumerateObject()
             .Where(property => property.Name != "rows")
             .Select(property => $"{Friendly(property.Name)}: {FormatSummary(property.Name, property.Value)}"));
-        return new ExportModel(Title(type), Period(start, end), string.IsNullOrWhiteSpace(summary) ? $"{rows.Count} registros" : summary, headers, rows);
+        if (string.IsNullOrWhiteSpace(summary)) summary = $"{rows.Count} registros";
+        else if (activity != "all") summary += $"  ·  Mostrando {rows.Count} registros";
+        return new ExportModel(Title(type), Period(start, end), summary, headers, rows);
+    }
+
+    private static bool MatchesActivity(JsonElement row, string activity)
+    {
+        if (activity == "all") return true;
+        foreach (var key in new[] { "isActive", "active", "activo" })
+        {
+            if (!row.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null) continue;
+            var active = value.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.Number => value.TryGetDecimal(out var number) && number == 1,
+                JsonValueKind.String => value.GetString() is { } state &&
+                    (state.Equals("true", StringComparison.OrdinalIgnoreCase) || state.Equals("activo", StringComparison.OrdinalIgnoreCase)),
+                _ => false
+            };
+            return active == (activity == "active");
+        }
+        return true;
     }
 
     private static void WriteExcelValue(IXLCell cell, string key, JsonElement value)

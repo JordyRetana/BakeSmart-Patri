@@ -6,11 +6,11 @@
     <div class="page-header" style="margin-bottom:1.5rem; display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
         <div>
             <h1 style="margin:0; display:flex; align-items:center; gap:.75rem;"><i class="fas fa-chart-column" style="color:var(--primary);"></i> Reportería operativa y administrativa</h1>
-            <p class="text-muted" style="margin:.35rem 0 0;">Ventas, inventario, usuarios, pedidos, promociones y cierres de caja con exportación CSV.</p>
+            <p class="text-muted" style="margin:.35rem 0 0;">Ventas, inventario, usuarios, pedidos, promociones y cierres de caja con exportación a Excel y PDF.</p>
         </div>
         <div class="grid grid-2" style="gap:.75rem;">
-            <input id="reportStart" class="form-control" type="date" />
-            <input id="reportEnd" class="form-control" type="date" />
+            <input id="reportStart" class="form-control" type="date" aria-label="Fecha inicial" />
+            <input id="reportEnd" class="form-control" type="date" aria-label="Fecha final" />
             <select id="reportActivityFilter" class="form-control" aria-label="Filtrar por actividad">
                 <option value="all">Todos los estados</option>
                 <option value="active">Solo activos</option>
@@ -20,9 +20,9 @@
     </div>
 
     <div class="grid grid-3" style="gap:1rem; margin-bottom:1rem;">
-        <div class="card"><div class="text-muted">Productos en inventario</div><h2 id="reportInventoryKpi" style="margin:0;"></h2></div>
-        <div class="card"><div class="text-muted">Usuarios habilitados</div><h2 id="reportUsersKpi" style="margin:0;"></h2></div>
-        <div class="card"><div class="text-muted">Pedidos del periodo</div><h2 id="reportOrdersKpi" style="margin:0;"></h2></div>
+        <div class="card"><div class="text-muted">Productos en inventario</div><h2 id="reportInventoryKpi" style="margin:0;">Cargando…</h2></div>
+        <div class="card"><div class="text-muted">Usuarios habilitados</div><h2 id="reportUsersKpi" style="margin:0;">Cargando…</h2></div>
+        <div class="card"><div class="text-muted">Pedidos en los últimos 30 días</div><h2 id="reportOrdersKpi" style="margin:0;">Cargando…</h2></div>
     </div>
 
     <div class="grid grid-3" style="gap:1rem;">
@@ -67,7 +67,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
             <div>
                 <h3 id="reportTitle" style="margin:0;">Selecciona un reporte</h3>
-                <div id="reportMeta" class="text-muted" style="margin-top:.35rem;">Todavía no hay datos cargados.</div>
+                <div id="reportMeta" class="text-muted" role="status" style="margin-top:.35rem;">Todavía no hay datos cargados.</div>
             </div>
             <div class="report-actions">
                 <button id="printReportBtn" class="btn btn-outline" disabled><i class="fas fa-file-pdf"></i> Descargar PDF</button>
@@ -85,12 +85,23 @@
 @section Scripts {
 <script>
 (() => {
-    let currentRows = [];
     let currentSourceRows = [];
-    let currentName = '';
     let currentType = '';
     let currentTitle = '';
     let currentMeta = '';
+    let currentPeriod;
+    let requestVersion = 0;
+    let isLoading = false;
+    let isExporting = false;
+    let visibleCount = 0;
+    const activityFilter = document.getElementById('reportActivityFilter');
+    const excelButton = document.getElementById('exportReportBtn');
+    const pdfButton = document.getElementById('printReportBtn');
+    const reportMeta = document.getElementById('reportMeta');
+
+    function updateExportButtons() {
+        excelButton.disabled = pdfButton.disabled = isLoading || isExporting || !visibleCount;
+    }
 
     function dates() {
         return {
@@ -99,15 +110,13 @@
         };
     }
 
-    async function renderKpis() {
-        const [inventory, users, orders] = await Promise.all([
-            BakeSmartStore.reports.load('inventory'),
-            BakeSmartStore.reports.load('users'),
-            BakeSmartStore.reports.load('orders')
-        ]);
-        document.getElementById('reportInventoryKpi').textContent = inventory.rows?.length || 0;
-        document.getElementById('reportUsersKpi').textContent = users.activeUsers || 0;
-        document.getElementById('reportOrdersKpi').textContent = orders.totalOrders || 0;
+    async function renderKpi(id, report, getValue) {
+        const element = document.getElementById(id);
+        try {
+            element.textContent = getValue(await report);
+        } catch {
+            element.textContent = 'No disponible';
+        }
     }
 
     function isActiveRow(row) {
@@ -120,16 +129,15 @@
         if (!preserveSource) currentSourceRows = rows;
         currentTitle = title;
         currentMeta = meta;
-        const activity = document.getElementById('reportActivityFilter').value;
+        const activity = activityFilter.value;
         const visibleRows = activity === 'all' ? rows : rows.filter(row => {
             const active = isActiveRow(row);
             return active == null || (activity === 'active' ? active : !active);
         });
-        currentRows = visibleRows;
-        currentName = title.toLowerCase().replaceAll(' ', '_');
+        visibleCount = visibleRows.length;
         document.getElementById('reportTitle').textContent = title;
-        document.getElementById('reportMeta').textContent = activity === 'all' ? meta : `${meta} · Mostrando ${visibleRows.length} registros`;
-        const { start, end } = dates();
+        reportMeta.textContent = activity === 'all' ? meta : `${meta} · Mostrando ${visibleRows.length} registros`;
+        const { start, end } = currentPeriod;
         document.querySelector('.report-print-generated').innerHTML = `<strong>Periodo: ${start || 'Inicio'} al ${end || 'Actual'}</strong><span>Generado: ${new Date().toLocaleString('es-CR')}</span>`;
         const hiddenFields = /image|imagen|photo|foto|avatar/i;
         const headers = [...new Set(visibleRows.flatMap(row => Object.keys(row)))].filter(h => !hiddenFields.test(h));
@@ -150,16 +158,30 @@
             if (dateFields.test(header) && !Number.isNaN(Date.parse(value))) return new Date(value).toLocaleString('es-CR');
             return value;
         };
-        document.getElementById('reportBody').innerHTML = visibleRows.length ? visibleRows.map(row => `<tr>${headers.map(h => `<td>${formatCell(h, row[h])}</td>`).join('')}</tr>`).join('') : `<tr><td class="text-center text-muted">No existen datos para este reporte.</td></tr>`;
-        document.getElementById('exportReportBtn').disabled = !visibleRows.length;
-        document.getElementById('printReportBtn').disabled = !visibleRows.length;
+        const body = document.getElementById('reportBody');
+        body.replaceChildren();
+        for (const row of visibleRows) {
+            const tr = body.insertRow();
+            for (const header of headers) tr.insertCell().textContent = formatCell(header, row[header]);
+        }
+        if (!visibleRows.length) body.insertRow().insertCell().textContent = 'No existen datos para este reporte.';
+        updateExportButtons();
     }
 
     window.loadReport = async (type) => {
+        const { start, end } = dates();
+        if (start && end && end < start) {
+            app.toast.error('La fecha final no puede ser menor a la inicial.');
+            return;
+        }
+        const version = ++requestVersion;
+        isLoading = true;
+        reportMeta.textContent = 'Cargando reporte…';
+        updateExportButtons();
         try {
-            const { start, end } = dates();
-            if (start && end && new Date(end) < new Date(start)) throw new Error('La fecha final no puede ser menor a la inicial.');
             const r = await BakeSmartStore.reports.load(type, start, end);
+            if (version !== requestVersion) return;
+            currentPeriod = { start, end };
             currentType = type;
             switch (type) {
                 case 'sales': {
@@ -187,34 +209,69 @@
                     break;
                 }
             }
-            await renderKpis();
         } catch (error) {
-            app.toast.error(error.message);
+            if (version !== requestVersion) return;
+            if (currentType) drawTable(currentTitle, currentSourceRows, currentMeta, true);
+            else reportMeta.textContent = 'No se pudo cargar el reporte.';
+            app.toast.error(error.status === 401 || error.status === 403
+                ? 'Su sesión o sus permisos no permiten consultar este reporte.'
+                : 'No se pudo cargar el reporte. Intente nuevamente.');
+        } finally {
+            if (version === requestVersion) {
+                isLoading = false;
+                updateExportButtons();
+            }
         }
     };
 
-    document.getElementById('exportReportBtn').addEventListener('click', () => {
-        if (!currentType) return;
-        const { start, end } = dates();
-        window.location.assign(`/api/reports/${currentType}/export/xlsx?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-        app.toast.success('Excel profesional generado.');
+    async function downloadReport(format) {
+        if (!currentType || isLoading || isExporting || !visibleCount) return;
+        isExporting = true;
+        updateExportButtons();
+        const params = new URLSearchParams({ ...currentPeriod, activity: activityFilter.value });
+        const formatLabel = format === 'xlsx' ? 'Excel' : 'PDF';
+        try {
+            const response = await fetch(`/api/reports/${currentType}/export/${format}?${params}`, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                signal: AbortSignal.timeout(45000)
+            });
+            const expectedType = format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf';
+            if (!response.ok || !response.headers.get('Content-Type')?.includes(expectedType)) {
+                throw new Error(response.status === 401 || response.status === 403 || response.redirected
+                    ? 'Su sesión o sus permisos no permiten descargar este reporte.'
+                    : `No se pudo generar el reporte en ${formatLabel}. Intente nuevamente.`);
+            }
+            const url = URL.createObjectURL(await response.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = response.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/i)?.[1] || `reporte-${currentType}.${format}`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            app.toast.success(`Descarga de ${formatLabel} iniciada.`);
+        } catch (error) {
+            const message = error.name === 'TimeoutError'
+                ? 'La descarga tardó demasiado. Intente nuevamente.'
+                : error instanceof TypeError ? `No se pudo descargar el ${formatLabel}. Revise su conexión e intente nuevamente.` : error.message;
+            app.toast.error(message);
+        } finally {
+            isExporting = false;
+            updateExportButtons();
+        }
+    }
+
+    excelButton.addEventListener('click', () => downloadReport('xlsx'));
+    pdfButton.addEventListener('click', () => downloadReport('pdf'));
+    activityFilter.addEventListener('change', () => {
+        if (currentType && !isLoading) drawTable(currentTitle, currentSourceRows, currentMeta, true);
     });
 
-    document.getElementById('printReportBtn').addEventListener('click', () => {
-        if (!currentType) return;
-        const { start, end } = dates();
-        window.location.assign(`/api/reports/${currentType}/export/pdf?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-        app.toast.success('PDF profesional generado.');
-    });
-
-    document.getElementById('reportActivityFilter').addEventListener('change', () => {
-        if (currentType) drawTable(currentTitle, currentSourceRows, currentMeta, true);
-    });
-
-    const today = new Date().toISOString().slice(0,10);
-    document.getElementById('reportEnd').value = today;
-    document.getElementById('reportStart').value = new Date(Date.now() - 30*86400000).toISOString().slice(0,10);
-    renderKpis().catch(error => app.toast.error(error.message));
+    const reportDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Costa_Rica' });
+    document.getElementById('reportEnd').value = reportDate.format(new Date());
+    document.getElementById('reportStart').value = reportDate.format(new Date(Date.now() - 29 * 86400000));
+    const { start, end } = dates();
+    void renderKpi('reportInventoryKpi', BakeSmartStore.reports.load('inventory'), r => r.rows.length);
+    void renderKpi('reportUsersKpi', BakeSmartStore.reports.load('users'), r => r.activeUsers);
+    void renderKpi('reportOrdersKpi', BakeSmartStore.reports.load('orders', start, end), r => r.totalOrders);
 })();
 </script>
 }

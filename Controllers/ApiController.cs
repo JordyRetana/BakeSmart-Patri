@@ -1217,6 +1217,8 @@ public class ApiController : Controller
     [Authorize(Roles = "Admin,Supervisor")]
     public async Task<IActionResult> Reports(string type, DateTime? start, DateTime? end)
     {
+        if (start > end)
+            return BadRequest(new { message = "La fecha final no puede ser menor a la inicial." });
         return Json(await _sqlStore.ReportsAsync(type, start, end));
     }
 
@@ -1596,8 +1598,16 @@ public class ApiController : Controller
 
     [HttpGet("reports/{type}/export/{format}")]
     [Authorize(Roles = "Admin,Supervisor")]
-    public async Task<IActionResult> ExportReport(string type, string format, DateTime? start, DateTime? end)
+    public async Task<IActionResult> ExportReport(string type, string format, DateTime? start, DateTime? end, string activity = "all")
     {
+        var normalizedFormat = format.ToLowerInvariant();
+        if (normalizedFormat is not "xlsx" and not "pdf")
+            return BadRequest(new { message = "Formato de reporte no soportado." });
+        if (activity is not "all" and not "active" and not "inactive")
+            return BadRequest(new { message = "Filtro de actividad no soportado." });
+        if (start > end)
+            return BadRequest(new { message = "La fecha final no puede ser menor a la inicial." });
+
         var report = await _sqlStore.ReportsAsync(type, start, end);
         var safeType = type switch
         {
@@ -1610,21 +1620,15 @@ public class ApiController : Controller
             _ => "reporte"
         };
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-        var normalizedFormat = format.ToLowerInvariant();
-        if (normalizedFormat is not "xlsx" and not "pdf")
-            return BadRequest(new { message = "Formato de reporte no soportado." });
-
-        await _sqlStore.AddAuditLogAsync(
+        var file = normalizedFormat == "xlsx"
+            ? File(_reportExportService.CreateExcel(type, report, start, end, activity), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"reporte_{safeType}_{stamp}.xlsx")
+            : File(_reportExportService.CreatePdf(type, report, start, end, activity), "application/pdf", $"reporte_{safeType}_{stamp}.pdf");
+        _sqlStore.QueueAuditLog(
             "DESCARGAR_REPORTE",
             $"Descargó reporte de {safeType} en formato {normalizedFormat.ToUpperInvariant()} ({start:yyyy-MM-dd} a {end:yyyy-MM-dd})",
             CurrentUserEmail);
 
-        return normalizedFormat switch
-        {
-            "xlsx" => File(_reportExportService.CreateExcel(type, report, start, end), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"reporte_{safeType}_{stamp}.xlsx"),
-            "pdf" => File(_reportExportService.CreatePdf(type, report, start, end), "application/pdf", $"reporte_{safeType}_{stamp}.pdf"),
-            _ => BadRequest()
-        };
+        return file;
     }
 
     public sealed record UpdateOrderStatusRequest(string Status);
