@@ -29,32 +29,32 @@
         <div class="card">
             <h3 style="margin-top:0;">Ventas</h3>
             <p class="text-muted">Consulta por rango, total de ingresos y exportable.</p>
-            <button class="btn btn-primary" onclick="loadReport('sales')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="sales">Ver reporte</button>
         </div>
         <div class="card">
             <h3 style="margin-top:0;">Inventario</h3>
             <p class="text-muted">Existencias, bajo stock e inconsistencias.</p>
-            <button class="btn btn-primary" onclick="loadReport('inventory')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="inventory">Ver reporte</button>
         </div>
         <div class="card">
             <h3 style="margin-top:0;">Usuarios</h3>
             <p class="text-muted">Listado de usuarios y cantidad de activos.</p>
-            <button class="btn btn-primary" onclick="loadReport('users')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="users">Ver reporte</button>
         </div>
         <div class="card">
             <h3 style="margin-top:0;">Promociones</h3>
             <p class="text-muted">Promociones activas y fechas.</p>
-            <button class="btn btn-primary" onclick="loadReport('promotions')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="promotions">Ver reporte</button>
         </div>
         <div class="card">
             <h3 style="margin-top:0;">Cierres de caja</h3>
             <p class="text-muted">Fechas de cierre, responsables y ventas.</p>
-            <button class="btn btn-primary" onclick="loadReport('cashClosures')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="cashClosures">Ver reporte</button>
         </div>
         <div class="card">
             <h3 style="margin-top:0;">Pedidos</h3>
             <p class="text-muted">Historial de pedidos por rango.</p>
-            <button class="btn btn-primary" onclick="loadReport('orders')">Ver reporte</button>
+            <button type="button" class="btn btn-primary" data-report-type="orders">Ver reporte</button>
         </div>
     </div>
 
@@ -168,7 +168,7 @@
         updateExportButtons();
     }
 
-    window.loadReport = async (type) => {
+    async function loadReport(type) {
         const { start, end } = dates();
         if (start && end && end < start) {
             app.toast.error('La fecha final no puede ser menor a la inicial.');
@@ -222,7 +222,7 @@
                 updateExportButtons();
             }
         }
-    };
+    }
 
     async function downloadReport(format) {
         if (!currentType || isLoading || isExporting || !visibleCount) return;
@@ -259,6 +259,9 @@
         }
     }
 
+    for (const button of document.querySelectorAll('.reports-page [data-report-type]')) {
+        button.addEventListener('click', () => loadReport(button.dataset.reportType));
+    }
     excelButton.addEventListener('click', () => downloadReport('xlsx'));
     pdfButton.addEventListener('click', () => downloadReport('pdf'));
     activityFilter.addEventListener('change', () => {
